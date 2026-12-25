@@ -157,7 +157,7 @@ func TestSetupNeedsAWorkingCoverSiteAndGivesTheFirstLink(t *testing.T) {
 		t.Fatalf("users = %d %v", code, v)
 	}
 	link := get(list[0].(map[string]any), "links.https").(string)
-	if !strings.HasPrefix(link, "https://t.me/proxy?server=abcd1234.sn.mynetname.net&port=41873&secret=ee") {
+	if !strings.HasPrefix(link, "https://t.me/proxy?server=203.0.113.5&port=41873&secret=ee") {
 		t.Fatalf("link = %s", link)
 	}
 	if !e.proc.Status().Running {
@@ -170,7 +170,7 @@ func TestTheAddressInLinksCanBeSetByHand(t *testing.T) {
 	e.routerSays(t, "port=41873\naddress=\npublic=\nwan=10.0.3.15\ncloud=\ndomestic=yes\nscript=1\n")
 	e.do("POST", "/api/local/setup", map[string]any{"coverDomain": "www.example.com", "firstUser": "mom"})
 	if _, v := e.do("GET", "/api/local", nil); get(v, "address.host") != "" || get(v, "address.port") != 41873.0 {
-		t.Fatalf("no IP Cloud: %v", v["address"])
+		t.Fatalf("behind another router, without IP Cloud: %v", v["address"])
 	}
 	for _, bad := range []map[string]any{{"linkHost": "not a host"}, {"linkHost": "2001:db8::1"}, {"linkPort": 70000}, {"maxConns": 50}, {"maxConns": 6000}} {
 		if code, v := e.do("PATCH", "/api/local/settings", bad); code != 400 {
@@ -191,6 +191,29 @@ func TestTheAddressInLinksCanBeSetByHand(t *testing.T) {
 	// empty goes back to the router's own
 	if _, v = e.do("PATCH", "/api/local/settings", map[string]any{"linkHost": "", "linkPort": 0}); get(v, "address.port") != 41873.0 || get(v, "address.customHost") != "" {
 		t.Fatalf("back = %v", v["address"])
+	}
+}
+
+func TestLinksAreAskedToBeSharedAgainUntilTheyAre(t *testing.T) {
+	e := newEnv(t)
+	e.routerSays(t, homeState)
+	e.do("POST", "/api/local/setup", map[string]any{"coverDomain": "www.example.com", "firstUser": "mom"})
+	if _, v := e.do("GET", "/api/local", nil); get(v, "address.oldHost") != "" || get(v, "address.hostSource") != "public" || get(v, "address.behindNat") != true {
+		t.Fatalf("new links = %v", v["address"])
+	}
+	e.st.Mutate(func(p *store.Proxy) error { p.OldHost = store.OldHostDDNS; return nil })
+	if _, v := e.do("GET", "/api/local", nil); get(v, "address.oldHost") != "ddns" || get(v, "address.host") != "203.0.113.5" {
+		t.Fatalf("links from before = %v", v["address"])
+	}
+	for range 2 {
+		if code, v := e.do("POST", "/api/local/links-shared", nil); code != 200 || get(v, "address.oldHost") != "" || e.st.Get().OldHost != "" {
+			t.Fatalf("shared = %d %v", code, v["address"])
+		}
+	}
+	// an address set by hand changes every link, which the page says when it is set
+	e.st.Mutate(func(p *store.Proxy) error { p.OldHost = store.OldHostDDNS; return nil })
+	if _, v := e.do("PATCH", "/api/local/settings", map[string]any{"linkHost": "home.example.com"}); get(v, "address.hostSource") != "own" || get(v, "address.autoHost") != "203.0.113.5" || e.st.Get().OldHost != "" {
+		t.Fatalf("by hand = %v", v["address"])
 	}
 }
 

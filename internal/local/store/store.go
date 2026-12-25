@@ -17,6 +17,12 @@ import (
 
 const FileName = "proxy.json"
 
+// fileVersion 2 is the first whose links carry the router's address, not its IP Cloud name.
+const fileVersion = 2
+
+// OldHostDDNS is OldHost for links that carry the router's IP Cloud name.
+const OldHostDDNS = "ddns"
+
 // Proxy is everything the owner set, and the counters' baseline.
 type Proxy struct {
 	CreatedAt time.Time
@@ -26,8 +32,27 @@ type Proxy struct {
 	Stopped   bool                   // kept off until the owner starts it again
 	Options   users.ProxyOptions
 	MaxConns  int    // 0: the router's default
-	LinkHost  string // the address in links; "": the router's IP Cloud name
+	LinkHost  string // the address in links, set by hand; "": the router's own
 	LinkPort  int    // the outside port in links; 0: the router's own port
+
+	// The router's own address, as last known, so links stay as they are while it can't be told.
+	AutoHost   string
+	AutoSource string // router.Domestic or router.Public
+	// What links shared before carry, while they have to be shared again: an address, or OldHostDDNS.
+	OldHost string
+}
+
+// SetRouterAddr takes in the router's own address. Links that were shared carry the one it
+// had before, which OldHost keeps until they are shared again or the router has it back.
+// An older one that is still there is what most people hold, so it stays.
+func (p *Proxy) SetRouterAddr(addr, source string) {
+	if p.AutoHost != addr && p.LinkHost == "" && p.OldHost == "" && len(p.Users) > 0 {
+		p.OldHost = p.AutoHost
+	}
+	p.AutoHost, p.AutoSource = addr, source
+	if p.OldHost == addr {
+		p.OldHost = ""
+	}
 }
 
 func (p Proxy) clone() Proxy {
@@ -110,6 +135,10 @@ type fileForm struct {
 	MaxConns  int                    `json:"max_conns,omitempty"`
 	LinkHost  string                 `json:"link_host,omitempty"`
 	LinkPort  int                    `json:"link_port,omitempty"`
+
+	AutoHost   string `json:"auto_host,omitempty"`
+	AutoSource string `json:"auto_source,omitempty"`
+	OldHost    string `json:"old_host,omitempty"`
 }
 
 type storedUsage struct {
@@ -119,8 +148,9 @@ type storedUsage struct {
 
 func stored(p Proxy) fileForm {
 	f := fileForm{
-		Version: 1, CreatedAt: p.CreatedAt, Cover: p.Cover, Users: p.Users, Stopped: p.Stopped, Options: p.Options,
+		Version: fileVersion, CreatedAt: p.CreatedAt, Cover: p.Cover, Users: p.Users, Stopped: p.Stopped, Options: p.Options,
 		MaxConns: p.MaxConns, LinkHost: p.LinkHost, LinkPort: p.LinkPort,
+		AutoHost: p.AutoHost, AutoSource: p.AutoSource, OldHost: p.OldHost,
 	}
 	if f.Users == nil {
 		f.Users = []users.User{}
@@ -138,7 +168,11 @@ func (f fileForm) proxy() Proxy {
 	p := Proxy{
 		CreatedAt: f.CreatedAt, Cover: f.Cover, Users: f.Users, Stopped: f.Stopped, Options: f.Options,
 		MaxConns: f.MaxConns, LinkHost: f.LinkHost, LinkPort: f.LinkPort,
+		AutoHost: f.AutoHost, AutoSource: f.AutoSource, OldHost: f.OldHost,
 		Baseline: make(map[string]users.Usage, len(f.Baseline)),
+	}
+	if f.Version < fileVersion && p.LinkHost == "" && len(p.Users) > 0 {
+		p.OldHost = OldHostDDNS
 	}
 	for k, v := range f.Baseline {
 		p.Baseline[k] = users.Usage{Up: v.Up, Down: v.Down}

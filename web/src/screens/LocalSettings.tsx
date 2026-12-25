@@ -106,7 +106,7 @@ function ConnectionsCard({ proxy: p, onChanged }: { proxy: LocalProxy; onChanged
   )
 }
 
-/** Where links point: the router's IP Cloud name and its port, unless set by hand. */
+/** Where links point: the router's own address and its port, unless set by hand. */
 function AddressCard({ proxy: p, onChanged }: { proxy: LocalProxy; onChanged: () => void }) {
   const toast = useToast()
   const a = p.address
@@ -119,7 +119,7 @@ function AddressCard({ proxy: p, onChanged }: { proxy: LocalProxy; onChanged: ()
   const hostProblem = wantHost && !DOMAIN.test(wantHost) && !IPV4.test(wantHost) ? 'Give a domain name or an IPv4 address.' : null
   const portProblem = port.trim() && (!Number.isInteger(wantPort) || wantPort < 1 || wantPort > 65535) ? 'Use a port from 1 to 65535.' : null
   const dirty = wantHost !== a.customHost || wantPort !== a.customPort
-  const next = `${wantHost || a.cloudName || a.publicAddress || '?'}:${wantPort || a.routerPort || '?'}`
+  const next = `${wantHost || a.autoHost || '?'}:${wantPort || a.routerPort || '?'}`
   const users = plural(p.userCount, 'user')
 
   useEffect(() => {
@@ -141,7 +141,7 @@ function AddressCard({ proxy: p, onChanged }: { proxy: LocalProxy; onChanged: ()
 
   return (
     <Card className="flex flex-col gap-3 p-4">
-      <Head title="Address in links" hint="Where phones connect. It follows the router's IP Cloud name and port unless you set them.">
+      <Head title="Address in links" hint="Where phones connect. It follows the router's own address and port unless you set them. A name needs DNS, which can fail when international traffic is cut; an address doesn't.">
         <Button size="sm" disabled={!a.reported || !a.domestic || !!a.newPortAskedAt} onClick={() => setAsking('port')}>
           <RefreshCw className="h-3.5 w-3.5" /> New port…
         </Button>
@@ -150,9 +150,9 @@ function AddressCard({ proxy: p, onChanged }: { proxy: LocalProxy; onChanged: ()
         <Field
           label="Address"
           error={hostProblem}
-          hint={a.cloudName ? `Empty uses the IP Cloud name, ${a.cloudName}.` : 'IP Cloud has no name for this router: type a name or address that points at it.'}
+          hint={a.autoHost ? `Empty uses the router's own, ${a.autoHost}.` : "The router's own isn't known: type a name or address that points at it."}
         >
-          {(f) => <Input {...f} value={host} onChange={(e) => setHost(e.target.value)} spellCheck={false} autoCapitalize="off" placeholder={a.cloudName || 'home.example.com'} />}
+          {(f) => <Input {...f} value={host} onChange={(e) => setHost(e.target.value)} spellCheck={false} autoCapitalize="off" placeholder={a.autoHost || 'home.example.com'} />}
         </Field>
         <Field label="Port" error={portProblem} hint={`Empty uses the router's, ${a.routerPort || 'once it has one'}.`}>
           {(f) => <Input {...f} inputMode="numeric" value={port} onChange={(e) => setPort(e.target.value)} placeholder={a.routerPort ? String(a.routerPort) : ''} />}

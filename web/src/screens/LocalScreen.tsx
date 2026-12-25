@@ -124,7 +124,7 @@ function FirstLink({ user, proxy, onClose }: { user: User; proxy: LocalProxy; on
             <CopyButton text={user.links.https} label="Copy link" variant="primary" size="md" className="w-full" />
           </>
         ) : (
-          <p className="text-[13px] text-muted">The link needs the router's address first. Turn on IP Cloud in the router, or type an address under Settings.</p>
+          <p className="text-[13px] text-muted">The link needs the router's address first. Type one under Settings if it doesn't show up within a minute.</p>
         )}
       </div>
     </Dialog>
@@ -132,7 +132,7 @@ function FirstLink({ user, proxy, onClose }: { user: User; proxy: LocalProxy; on
 }
 
 /** What needs looking at, worst first, with a fix where there is one. */
-function attention(p: LocalProxy, tab: Tab, cause: { text: string; at: string | null } | null, acts: { restart: () => void; start: () => void; cover: () => void }) {
+function attention(p: LocalProxy, tab: Tab, cause: { text: string; at: string | null } | null, acts: { restart: () => void; start: () => void; cover: () => void; shared: () => void }) {
   const out: AttentionItem[] = []
   const t = p.proxy
   const a = p.address
@@ -168,8 +168,20 @@ function attention(p: LocalProxy, tab: Tab, cause: { text: string; at: string | 
     out.push({
       tone: 'warn',
       title: 'Links have no address yet',
-      detail: `IP Cloud has no name for this router${a.cloudStatus ? ` (${a.cloudStatus})` : ''}. Turn IP Cloud on in the router, or type an address under Settings.`,
+      detail: a.behindNat
+        ? "This router sits behind another router, and that router's public address isn't known. Type it, or a name that points to it, under Settings."
+        : "The router hasn't reported its address on the domestic link. Check that the link is up, or type an address under Settings.",
       acts: tab === 'settings' ? [] : [{ label: 'Open Settings', run: () => open('settings') }],
+    })
+  if (a.oldHost)
+    out.push({
+      tone: 'warn',
+      title: 'Share the links again',
+      detail:
+        a.oldHost === 'ddns'
+          ? `Links now carry ${a.host}. The ones you shared before carry the router's IP Cloud name, which stops working when international traffic is cut.`
+          : `The router's address changed from ${a.oldHost} to ${a.host}. The links you shared before no longer reach it.`,
+      acts: [...(tab === 'users' ? [] : [{ label: 'Open Users', primary: true, run: () => open('users') }]), { label: 'I shared them', run: acts.shared }],
     })
   if (p.cover.checkedAt && !p.cover.ok)
     out.push({
@@ -247,6 +259,14 @@ export function LocalScreen({ tab }: { tab: Tab }) {
       setStarting(false)
     }
   }
+  const linksShared = async () => {
+    try {
+      await local.linksShared()
+      await detail.reload()
+    } catch (e) {
+      toast(message(e), 'error')
+    }
+  }
   const state = proxyState(p)
   const a = p.address
   const n = openConnections(server)
@@ -292,7 +312,7 @@ export function LocalScreen({ tab }: { tab: Tab }) {
       </Card>
 
       {detail.error && <ErrorBox>{detail.error}</ErrorBox>}
-      <AttentionList list={attention(p, tab, cause, { restart: () => setModal('restart'), start: () => void startProxy(), cover: () => setModal('cover') })} />
+      <AttentionList list={attention(p, tab, cause, { restart: () => setModal('restart'), start: () => void startProxy(), cover: () => setModal('cover'), shared: () => void linksShared() })} />
 
       <Tabs label="Proxy sections" idBase="srv" tabs={TABS} value={tab} onChange={(t) => navigate({ page: 'local', tab: t })} />
       <div role="tabpanel" id="srv-panel" aria-labelledby={`srv-${tab}`}>

@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/nasnet-community/mtproto-local/agent/disguise"
+	"github.com/nasnet-community/mtproto-local/internal/local/address"
 	"github.com/nasnet-community/mtproto-local/internal/local/api"
 	"github.com/nasnet-community/mtproto-local/internal/local/page"
 	"github.com/nasnet-community/mtproto-local/internal/local/proxy"
@@ -134,14 +135,14 @@ func run(log *slog.Logger) error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
-	if err := ch.SetHost(st.Get().LinkHost); err != nil {
+	if err := address.Tell(ch, st.Get()); err != nil {
 		log.Warn("could not tell the router the address in links", "err", err)
 	}
 	if err := runner.Start(ctx); err != nil {
 		return err
 	}
 	defer runner.Stop()
-	go watchRouter(ctx, ch, runner, log)
+	go watchRouter(ctx, ch, st, runner, log)
 
 	srv := &http.Server{
 		Addr: net.JoinHostPort(host, port), Handler: handler,
@@ -195,8 +196,9 @@ func readBuild() string {
 }
 
 // watchRouter follows the router script's reports: a router without a domestic link
-// keeps the proxy off, and a moved port goes into the history.
-func watchRouter(ctx context.Context, ch router.Channel, r *proxy.Runner, log *slog.Logger) {
+// keeps the proxy off, a moved port goes into the history, and the router's address is
+// kept for links.
+func watchRouter(ctx context.Context, ch router.Channel, s *store.Store, r *proxy.Runner, log *slog.Logger) {
 	t := time.NewTicker(10 * time.Second)
 	defer t.Stop()
 	var last router.State
@@ -215,6 +217,16 @@ func watchRouter(ctx context.Context, ch router.Channel, r *proxy.Runner, log *s
 				r.Note("port_changed", fmt.Sprintf("from %d to %d", last.Port, st.Port))
 			}
 			last = st
+			from, err := address.Settle(s, st)
+			if err == nil {
+				err = address.Tell(ch, s.Get())
+			}
+			if err != nil {
+				log.Warn("the router's address could not be kept for links; it is tried again", "err", err)
+			}
+			if from != "" {
+				r.Note("address_changed", fmt.Sprintf("from %s to %s", from, s.Get().AutoHost))
+			}
 		}
 		select {
 		case <-ctx.Done():
