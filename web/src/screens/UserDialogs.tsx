@@ -213,7 +213,7 @@ export function ShareDialog({ user, onClose }: { user: User; onClose: () => void
     return (
       <Dialog onClose={onClose} title={`Share ${user.name}'s proxy`} footer={<Button onClick={onClose}>Close</Button>}>
         <p className="text-[13px] text-muted">
-          This link has no address yet, so it can't work. Turn on IP Cloud in the router, or type an address under Settings, then share it.
+          This link has no address yet, so it can't work. Type an address under Settings, then share it.
         </p>
       </Dialog>
     )

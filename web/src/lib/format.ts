@@ -401,6 +401,7 @@ const EVENTS: Record<string, string> = {
   disguise_down: 'Cover site failing',
   disguise_up: 'Cover site working again',
   port_changed: 'Router port changed',
+  address_changed: 'Router address changed',
 }
 
 export const eventLabel = (kind: string) => EVENTS[kind] ?? kind.replace(/_/g, ' ')

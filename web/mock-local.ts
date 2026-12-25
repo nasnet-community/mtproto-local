@@ -2,12 +2,13 @@
 // sample data and no router. Development only; never built into the page.
 //
 // The proxy is set up: cover site www.example.com, five users, some online, the
-// router at port 41873 with IP Cloud name 7a1b2c3d4e5f.sn.mynetname.net. "New
+// router at port 41873 behind another one, whose public address is 203.0.113.57. "New
 // port…" moves the router to another port after 3 s. A cover site containing
 // "bad" fails its check.
 //
 // The e2e reset takes { fresh } (not set up yet: the setup card), { noCloud } (no
-// IP Cloud name, so links have no address), { noDomestic } (a single-link router),
+// word from IP Cloud, so links have no address), { oldHost } (what links shared before
+// carry: "ddns" or an address), { public } (no router in front), { noDomestic } (a single-link router),
 // { unreported } (the router script hasn't written yet), { crash } (the proxy keeps
 // crashing) and { stopped } (stopped by the owner).
 // Every other call needs the page's X-MTProto-UI header, as the plugin does.
@@ -59,7 +60,8 @@ interface State {
   maxConns: number
   linkHost: string
   linkPort: number
-  router: { reported: boolean; domestic: boolean; port: number; cloud: string; public: string; wan: string; status: string; at: number }
+  oldHost: string
+  router: { reported: boolean; domestic: boolean; port: number; public: string; wan: string; status: string; at: number }
   asked: number | null
   telemt: { running: boolean; restarts: number; start: number; crashLoop: boolean; lastExit: string }
   coverCheckedAt: number | null
@@ -102,7 +104,8 @@ function seed(o: Record<string, unknown> = {}) {
     maxConns: 0,
     linkHost: '',
     linkPort: 0,
-    router: { reported: true, domestic: true, port: 41873, cloud: '7a1b2c3d4e5f.sn.mynetname.net', public: '203.0.113.57', wan: '192.168.1.20', status: 'updated', at: now - 3 * 3600e3 },
+    oldHost: typeof o.oldHost === 'string' ? o.oldHost : '',
+    router: { reported: true, domestic: true, port: 41873, public: '203.0.113.57', wan: '192.168.1.20', status: 'updated', at: now - 3 * 3600e3 },
     asked: null,
     telemt: { running: true, restarts: 0, start: now - 2 * DAY - 3 * 3600e3, crashLoop: false, lastExit: '' },
     coverCheckedAt: now - 2 * 3600e3,
@@ -120,9 +123,10 @@ function seed(o: Record<string, unknown> = {}) {
     started: now - 2 * DAY - 3 * 3600e3,
   }
   if (o.fresh) Object.assign(s, { cover: '', users: [], coverCheckedAt: null, events: [], telemt: { ...s.telemt, running: false, start: now } })
-  if (o.noCloud) Object.assign(s.router, { cloud: '', public: '', status: 'unsupported' })
+  if (o.noCloud) Object.assign(s.router, { public: '', status: 'unsupported' })
+  if (o.public) s.router.wan = s.router.public
   if (o.noDomestic) Object.assign(s.router, { domestic: false, port: 0, wan: '' })
-  if (o.unreported) Object.assign(s.router, { reported: false, port: 0, cloud: '', public: '', wan: '', status: '' })
+  if (o.unreported) Object.assign(s.router, { reported: false, port: 0, public: '', wan: '', status: '' })
   if (o.crash) Object.assign(s.telemt, { running: false, crashLoop: true, restarts: 23, lastExit: 'exit status 1' })
   if (o.stopped) s.stopped = true
 }
@@ -143,9 +147,11 @@ const state = (u: MockUser): User['state'] =>
 const online = (u: MockUser) => runs() && u.activity > 0 && state(u) === 'active'
 const defaultConns = 1000
 
+const behindNat = () => s.router.wan.startsWith('192.168.')
+const autoHost = () => (behindNat() ? s.router.public : s.router.wan)
+
 function address() {
-  const host = s.linkHost || s.router.cloud || s.router.public
-  return { host, port: s.linkPort || s.router.port }
+  return { host: s.linkHost || autoHost(), port: s.linkPort || s.router.port }
 }
 
 function links(u: MockUser, domain: string) {
@@ -190,8 +196,9 @@ function view(): LocalProxy {
     },
     cover: { domain: s.cover, ok: s.coverOk, checkedAt: s.coverCheckedAt ? iso(s.coverCheckedAt) : null, error: s.coverOk ? '' : 'cannot connect to ' + s.cover + ':443 from the router' },
     address: {
-      host: a.host, port: a.port, customHost: s.linkHost, customPort: s.linkPort, routerPort: s.router.port,
-      cloudName: s.router.cloud, publicAddress: s.router.public, wanAddress: s.router.wan, cloudStatus: s.router.status,
+      host: a.host, port: a.port, hostSource: s.linkHost ? 'own' : !autoHost() ? '' : behindNat() ? 'public' : 'domestic',
+      oldHost: s.linkHost || !s.users.length ? '' : s.oldHost, autoHost: autoHost(), customHost: s.linkHost, customPort: s.linkPort, routerPort: s.router.port,
+      publicAddress: s.router.public, wanAddress: s.router.wan, behindNat: behindNat(), cloudStatus: s.router.status,
       domestic: s.router.domestic, reported: s.router.reported, reportedAt: s.router.reported ? iso(s.router.at) : null,
       newPortAskedAt: s.asked ? iso(s.asked) : null,
     },
@@ -333,6 +340,7 @@ export function mockLocal(): Plugin {
           if (body.linkHost !== undefined) {
             const h = String(body.linkHost).trim().toLowerCase()
             if (h && !DOMAIN.test(h) && !/^\d{1,3}(\.\d{1,3}){3}$/.test(h)) return fail(400, 'the address must be a domain name or an IPv4 address, like home.example.com')
+            if (h !== s.linkHost) s.oldHost = ''
             s.linkHost = h
           }
           if (body.linkPort !== undefined) {
@@ -354,6 +362,10 @@ export function mockLocal(): Plugin {
         if (path === 'local/new-port' && method === 'POST') {
           if (!s.router.reported || !s.router.domestic) return fail(409, "the router hasn't set the proxy's port up yet")
           s.asked = Date.now()
+          return send(200, view())
+        }
+        if (path === 'local/links-shared' && method === 'POST') {
+          s.oldHost = ''
           return send(200, view())
         }
         if (path === 'local/restart' && method === 'POST') {

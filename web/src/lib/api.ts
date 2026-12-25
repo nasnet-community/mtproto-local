@@ -330,14 +330,22 @@ export interface LocalAddress {
   host: string
   /** what links use; 0 while it isn't known */
   port: number
+  /** own: set by hand; domestic: the router's address on the domestic link; public: the one IP Cloud last saw, for a router behind another one */
+  hostSource: 'own' | 'domestic' | 'public' | ''
+  /** what the links shared before carry, while they have to be shared again: an address, or "ddns" for the router's IP Cloud name */
+  oldHost: string
+  /** the router's own address; "" while it isn't known */
+  autoHost: string
   customHost: string
   /** 0: the router's own port */
   customPort: number
   routerPort: number
-  cloudName: string
+  /** the router as IP Cloud sees it */
   publicAddress: string
   /** the domestic link's address on the router */
   wanAddress: string
+  /** the internet can't reach that one: another router sits in front */
+  behindNat: boolean
   cloudStatus: string
   domestic: boolean
   /** the router script has written its state */
@@ -394,6 +402,8 @@ export const local = {
   setup: (coverDomain: string, firstUser: string) => request<LocalProxy>('POST', 'local/setup', { coverDomain, firstUser }),
   settings: (s: LocalSettings) => request<LocalProxy>('PATCH', 'local/settings', s),
   newPort: () => request<LocalProxy>('POST', 'local/new-port'),
+  /** the links were shared again since their address changed, so stop asking for it */
+  linksShared: () => request<LocalProxy>('POST', 'local/links-shared'),
 }
 
 /** The proxy as the screens shared with Remote MTProto read a server. */

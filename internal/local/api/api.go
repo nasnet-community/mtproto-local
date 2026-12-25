@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/nasnet-community/mtproto-local/ctrl"
+	"github.com/nasnet-community/mtproto-local/internal/local/address"
 	"github.com/nasnet-community/mtproto-local/internal/local/proxy"
 	"github.com/nasnet-community/mtproto-local/internal/local/router"
 	"github.com/nasnet-community/mtproto-local/internal/local/store"
@@ -69,6 +70,7 @@ func New(cfg Config) http.Handler {
 	route("PATCH /api/local/settings", a.settings)
 	route("POST /api/local/setup", a.setup)
 	route("POST /api/local/new-port", a.newPort)
+	route("POST /api/local/links-shared", a.linksShared)
 	route("POST /api/local/restart", a.restart)
 	route("POST /api/local/proxy", a.proxy)
 	route("POST /api/local/disguise-check", a.disguiseCheck)
@@ -142,14 +144,17 @@ type coverView struct {
 }
 
 type addressView struct {
-	Host       string     `json:"host"` // what links use; "" while unknown
-	Port       int        `json:"port"` // what links use; 0 while unknown
+	Host       string     `json:"host"`       // what links use; "" while unknown
+	Port       int        `json:"port"`       // what links use; 0 while unknown
+	HostSource string     `json:"hostSource"` // own (set by hand), domestic or public; "" while unknown
+	OldHost    string     `json:"oldHost"`    // what links to share again carry: an address, or "ddns"
+	AutoHost   string     `json:"autoHost"`   // the router's own; "" while unknown
 	CustomHost string     `json:"customHost"`
 	CustomPort int        `json:"customPort"` // 0: the router's own port
 	RouterPort int        `json:"routerPort"`
-	CloudName  string     `json:"cloudName"`
 	Public     string     `json:"publicAddress"`
 	WAN        string     `json:"wanAddress"`
+	BehindNAT  bool       `json:"behindNat"`
 	Cloud      string     `json:"cloudStatus"`
 	Domestic   bool       `json:"domestic"`
 	Reported   bool       `json:"reported"` // the router script has written its state
@@ -188,23 +193,6 @@ type view struct {
 	RSSBytes     uint64              `json:"rssBytes"` // the plugin's own memory
 }
 
-// linkAddr is where links point: the address set by hand, else the router's IP
-// Cloud name, else the public address IP Cloud sees.
-func linkAddr(p store.Proxy, st router.State) (string, int) {
-	host := p.LinkHost
-	if host == "" {
-		host = st.Address
-	}
-	if host == "" {
-		host = st.Public
-	}
-	port := p.LinkPort
-	if port == 0 {
-		port = st.Port
-	}
-	return host, port
-}
-
 func (a *API) view(p store.Proxy) view {
 	now := a.cfg.Now()
 	st, reported, err := a.cfg.Router.Read()
@@ -228,10 +216,16 @@ func (a *API) view(p store.Proxy) view {
 	if c := ps.Cover; c != nil {
 		v.Cover.OK, v.Cover.CheckedAt, v.Cover.Error = c.OK, userapi.UTC(ps.CoverAt), word(c.Err)
 	}
-	host, port := linkAddr(p, st)
+	host, port := address.Link(p, st)
+	auto, source := address.Own(p, st)
 	v.Address = addressView{
-		Host: host, Port: port, CustomHost: p.LinkHost, CustomPort: p.LinkPort, RouterPort: st.Port,
-		CloudName: st.Address, Public: st.Public, WAN: st.WAN, Cloud: st.Cloud, Domestic: st.Domestic, Reported: reported,
+		Host: host, Port: port, HostSource: source, AutoHost: auto, CustomHost: p.LinkHost, CustomPort: p.LinkPort, RouterPort: st.Port,
+		Public: st.Public, WAN: st.WAN, BehindNAT: st.BehindNAT(), Cloud: st.Cloud, Domestic: st.Domestic, Reported: reported,
+	}
+	if p.LinkHost != "" {
+		v.Address.HostSource = "own"
+	} else if len(p.Users) > 0 && host != "" {
+		v.Address.OldHost = p.OldHost
 	}
 	if reported {
 		v.Address.ReportedAt = userapi.UTC(st.At)
@@ -364,8 +358,8 @@ func (a *API) settings(w http.ResponseWriter, r *http.Request) {
 		if b.ProxyOptions != nil {
 			s.Options = opts
 		}
-		if b.LinkHost != nil {
-			s.LinkHost = host
+		if b.LinkHost != nil && host != s.LinkHost {
+			s.LinkHost, s.OldHost = host, "" // the page asks for every link to be shared again
 		}
 		if b.LinkPort != nil {
 			s.LinkPort = *b.LinkPort
@@ -377,7 +371,7 @@ func (a *API) settings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if b.LinkHost != nil {
-		if err := a.cfg.Router.SetHost(host); err != nil {
+		if err := address.Tell(a.cfg.Router, a.cfg.Store.Get()); err != nil {
 			a.cfg.Log.Warn("could not tell the router the address in links", "err", err)
 		}
 	}
@@ -460,6 +454,17 @@ func (a *API) newPort(w http.ResponseWriter, _ *http.Request) {
 	if err := a.cfg.Router.AskNewPort(); err != nil {
 		a.fail(w, err)
 		return
+	}
+	a.fresh(w)
+}
+
+// linksShared takes the owner's word that people have the links with the address they carry now.
+func (a *API) linksShared(w http.ResponseWriter, _ *http.Request) {
+	if a.cfg.Store.Get().OldHost != "" {
+		if err := a.cfg.Store.Mutate(func(s *store.Proxy) error { s.OldHost = ""; return nil }); err != nil {
+			a.fail(w, err)
+			return
+		}
 	}
 	a.fresh(w)
 }
@@ -562,7 +567,7 @@ func (l localProxy) Edit(fn func(us *[]users.User, base map[string]users.Usage) 
 
 func (l localProxy) Links(secret string) userapi.LinksView {
 	st, _, _ := l.a.cfg.Router.Read()
-	host, port := linkAddr(l.p, st)
+	host, port := address.Link(l.p, st)
 	return userapi.Links(host, port, l.p.Cover, l.p.Options.ExtraCoverNames, secret)
 }
 

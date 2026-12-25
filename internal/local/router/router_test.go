@@ -75,3 +75,26 @@ func TestTheHostIsWrittenOnlyWhenItChanges(t *testing.T) {
 		t.Fatalf("host = %q", b)
 	}
 }
+
+func TestTheRoutersOwnAddress(t *testing.T) {
+	for _, c := range []struct {
+		wan, public  string
+		addr, source string
+		nat          bool
+	}{
+		{"198.51.100.24", "198.51.100.24", "198.51.100.24", Domestic, false},
+		{"198.51.100.24", "", "198.51.100.24", Domestic, false}, // IP Cloud isn't needed
+		{"198.51.100.24", "203.0.113.5", "198.51.100.24", Domestic, false},
+		{"192.168.1.20", "203.0.113.5", "203.0.113.5", Public, true},
+		{"100.70.3.4", "203.0.113.5", "203.0.113.5", Public, true},
+		{"10.0.3.15", "", "", "", true},
+		{"10.0.3.15", "2001:db8::1", "", "", true},
+		{"", "203.0.113.5", "", "", false}, // the link is down: nothing new is learned
+		{"junk", "", "", "", false},
+	} {
+		st := State{WAN: c.wan, Public: c.public}
+		if addr, source := st.OwnAddr(); addr != c.addr || source != c.source || st.BehindNAT() != c.nat {
+			t.Errorf("wan %q, public %q = %q from %q, behind NAT %v", c.wan, c.public, addr, source, st.BehindNAT())
+		}
+	}
+}

@@ -15,6 +15,9 @@ export function proxyState(p: LocalProxy): { tone: Tone; text: string } {
   return { tone: 'idle', text: 'starting' }
 }
 
+/** Where the address in links comes from. */
+const SOURCE = { own: 'Set by you.', domestic: "The router's own address.", public: 'As IP Cloud last saw it.', '': undefined }
+
 /** The one-line answer at the top, and the four things it rests on. */
 function verdict(p: LocalProxy) {
   const a = p.address
@@ -28,7 +31,7 @@ function verdict(p: LocalProxy) {
       : chip('Router', `forwards port ${a.routerPort}`, 'online')
   const address = chip('Address', a.host ? a.host : 'not set', a.host ? 'online' : a.reported ? 'warn' : 'idle')
   const cover = chip('Cover site', !p.cover.checkedAt ? 'not checked yet' : p.cover.ok ? 'working' : 'failing', !p.cover.checkedAt ? 'idle' : p.cover.ok ? 'online' : 'danger')
-  const warnings = [!!p.cover.checkedAt && !p.cover.ok, !!p.proxy.applyError, !a.host && a.reported].filter(Boolean).length
+  const warnings = [!!p.cover.checkedAt && !p.cover.ok, !!p.proxy.applyError, !a.host && a.reported, !!a.oldHost].filter(Boolean).length
   const title =
     a.reported && !a.domestic
       ? "Phones can't reach this proxy"
@@ -116,10 +119,11 @@ export function LocalStatus({ proxy: p }: { proxy: LocalProxy }) {
           </Item>
           <Item label="Port">{a.routerPort || '–'}</Item>
           <Item label="Domestic address">{a.wanAddress || '–'}</Item>
-          <Item label="IP Cloud name" hint={!a.cloudName && a.reported ? 'IP Cloud is off, or this router has no name yet.' : undefined}>
-            {a.cloudName || '–'}
-          </Item>
+          <Item label="In front of it">{!a.wanAddress ? '–' : a.behindNat ? 'another router' : 'no other router'}</Item>
           <Item label="Public address">{a.publicAddress || '–'}</Item>
+          <Item label="Address in links" hint={SOURCE[a.hostSource]}>
+            {a.host || '–'}
+          </Item>
           {a.cloudStatus && <Item label="IP Cloud">{a.cloudStatus}</Item>}
         </Section>
 

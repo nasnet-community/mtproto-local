@@ -535,7 +535,7 @@ func (r *Runner) event(kind, detail string) {
 	}
 	r.mu.Unlock()
 	lvl := slog.LevelWarn
-	if kind == "telemt_up" || kind == "disguise_up" || kind == "port_changed" {
+	if kind == "telemt_up" || kind == "disguise_up" || kind == "port_changed" || kind == "address_changed" {
 		lvl = slog.LevelInfo
 	}
 	r.cfg.Log.Log(context.Background(), lvl, "proxy event", "kind", kind, "detail", detail)
