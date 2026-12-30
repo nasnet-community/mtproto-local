@@ -20,6 +20,8 @@ type fakeProc struct {
 	mu       sync.Mutex
 	running  bool
 	restarts int
+	crashing bool
+	since    time.Time
 }
 
 func (f *fakeProc) Run(ctx context.Context) { <-ctx.Done() }
@@ -29,7 +31,7 @@ func (f *fakeProc) Stop() error             { f.SetEnabled(false); return nil }
 func (f *fakeProc) Status() supervise.Status {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return supervise.Status{Running: f.running, Restarts: f.restarts, PID: -1}
+	return supervise.Status{Running: f.running, Restarts: f.restarts, PID: -1, CrashLoop: f.crashing, Since: f.since}
 }
 
 type rig struct {

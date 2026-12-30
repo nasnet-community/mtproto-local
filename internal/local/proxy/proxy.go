@@ -26,6 +26,7 @@ import (
 	"github.com/nasnet-community/mtproto-local/agent/supervise"
 	"github.com/nasnet-community/mtproto-local/ctrl"
 	"github.com/nasnet-community/mtproto-local/internal/local/store"
+	"github.com/nasnet-community/mtproto-local/internal/panel"
 	"github.com/nasnet-community/mtproto-local/internal/plugin/users"
 	"github.com/nasnet-community/mtproto-local/telemt"
 )
@@ -50,6 +51,7 @@ type Config struct {
 	UID, GID uint32 // telemt's user; 0 runs it as the plugin's
 	Log      *slog.Logger
 	Now      func() time.Time
+	Alerts   Alerts // nil tells nobody
 
 	StatsEvery time.Duration // default 15 s
 	FlushEvery time.Duration // usage writes to flash, default 5 min
@@ -81,17 +83,19 @@ type Runner struct {
 	applyMu  sync.Mutex
 	coreHash string
 
-	mu        sync.Mutex
-	held      string // why telemt is kept off; "" when it should run
-	blocked   string // set from outside: the router can't take it
-	applyErr  string
-	version   string
-	metrics   int
-	last      map[string]users.Usage // telemt's counters at the last poll
-	running   *bool                  // at the last look, for events
-	crashSeen time.Time
-	events    []Event               // oldest first
-	checks    map[string]coverCheck // the last few cover site tests, by domain
+	mu          sync.Mutex
+	held        string // why telemt is kept off; "" when it should run
+	blocked     string // set from outside: the router can't take it
+	blockedAt   time.Time
+	blockedTold bool // SetBlocked has been called
+	applyErr    string
+	version     string
+	metrics     int
+	last        map[string]users.Usage // telemt's counters at the last poll
+	running     *bool                  // at the last look, for events
+	crashSeen   time.Time
+	events      []Event               // oldest first
+	checks      map[string]coverCheck // the last few cover site tests, by domain
 }
 
 // HeldNoUsers is why telemt waits while the proxy has no users: it won't start without one.
@@ -103,6 +107,9 @@ func New(cfg Config) *Runner {
 	}
 	if cfg.Log == nil {
 		cfg.Log = slog.Default()
+	}
+	if cfg.Alerts == nil {
+		cfg.Alerts = (*panel.Client)(nil)
 	}
 	if cfg.StatsEvery == 0 {
 		cfg.StatsEvery = 15 * time.Second
@@ -223,7 +230,10 @@ func (r *Runner) Changed() {
 func (r *Runner) SetBlocked(why string) {
 	r.mu.Lock()
 	same := r.blocked == why
-	r.blocked = why
+	r.blocked, r.blockedTold = why, true
+	if !same {
+		r.blockedAt = r.cfg.Now()
+	}
 	r.mu.Unlock()
 	if !same {
 		r.Changed()
@@ -351,6 +361,7 @@ func (r *Runner) loop(ctx context.Context) {
 	busy := make(chan struct{}, 1) // one cover check at a time
 	for {
 		r.watch()
+		r.alert()
 		r.poll(ctx)
 		// the site may take seconds to answer, so the loop does not wait for it
 		if p := r.cfg.Store.Get(); p.Cover != "" && r.cfg.Check != nil && r.coverDue(p.Cover) {
@@ -473,8 +484,9 @@ func binaryVersion(ctx context.Context, bin string) string {
 }
 
 type coverCheck struct {
-	res ctrl.DisguiseResult
-	at  time.Time
+	res   ctrl.DisguiseResult
+	at    time.Time
+	fails int // failures in a row while the router had its domestic link, which the site is reached through
 }
 
 // coverDue says the site in use is due a check: a failing one is watched closely,
@@ -510,7 +522,11 @@ func (r *Runner) CheckCover(ctx context.Context, domain string) ctrl.DisguiseRes
 		}
 		delete(r.checks, oldest)
 	}
-	r.checks[domain] = coverCheck{res: res, at: r.cfg.Now()}
+	next := coverCheck{res: res, at: r.cfg.Now()}
+	if !res.OK && r.blocked == "" {
+		next.fails = prev.fails + 1
+	}
+	r.checks[domain] = next
 	r.mu.Unlock()
 	switch {
 	case !current:

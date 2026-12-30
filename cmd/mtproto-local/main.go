@@ -25,6 +25,7 @@ import (
 	"github.com/nasnet-community/mtproto-local/internal/local/proxy"
 	"github.com/nasnet-community/mtproto-local/internal/local/router"
 	"github.com/nasnet-community/mtproto-local/internal/local/store"
+	"github.com/nasnet-community/mtproto-local/internal/panel"
 	"github.com/nasnet-community/mtproto-local/internal/plugin/ui"
 	"github.com/nasnet-community/mtproto-local/internal/plugin/users"
 )
@@ -116,10 +117,11 @@ func run(log *slog.Logger) error {
 			log.Warn("the cover address is not on this container: the cover site is reached from its main address", "addr", from)
 		}
 	}
+	alerts := panel.FromEnv(log)
 	check := disguise.Checker{ProxyOnly: true, Dial: cover.DialContext}
 	runner := proxy.New(proxy.Config{
 		Store: st, History: hist, Bin: env("TELEMT_BIN", "/usr/local/bin/telemt"), Dir: env("TELEMT_DIR", "/tmp/telemt"),
-		Port: 8443, MaxConns: conns, UID: uint32(uid), GID: uint32(gid), Log: log,
+		Port: 8443, MaxConns: conns, UID: uint32(uid), GID: uint32(gid), Log: log, Alerts: alerts,
 		Check:     check.Check,
 		CoverDial: func(ctx context.Context, addr string) (net.Conn, error) { return cover.DialContext(ctx, "tcp", addr) },
 	})
@@ -142,7 +144,8 @@ func run(log *slog.Logger) error {
 		return err
 	}
 	defer runner.Stop()
-	go watchRouter(ctx, ch, st, runner, log)
+	go alerts.Run(ctx)
+	go watchRouter(ctx, ch, st, runner, alerts, log)
 
 	srv := &http.Server{
 		Addr: net.JoinHostPort(host, port), Handler: handler,
@@ -162,6 +165,14 @@ func run(log *slog.Logger) error {
 	sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	return srv.Shutdown(sctx)
+}
+
+// linksChanged is the news that the router's address or port in links is another one.
+func linksChanged(what string) panel.Notice {
+	return panel.Notice{
+		Severity: panel.Info, Title: "The Telegram proxy's " + what + " changed",
+		Message: "Links shared before no longer work from outside. Open the plugin and share the new ones.",
+	}
 }
 
 // ours says addr is one of this container's own addresses.
@@ -198,7 +209,7 @@ func readBuild() string {
 // watchRouter follows the router script's reports: a router without a domestic link
 // keeps the proxy off, a moved port goes into the history, and the router's address is
 // kept for links.
-func watchRouter(ctx context.Context, ch router.Channel, s *store.Store, r *proxy.Runner, log *slog.Logger) {
+func watchRouter(ctx context.Context, ch router.Channel, s *store.Store, r *proxy.Runner, alerts *panel.Client, log *slog.Logger) {
 	t := time.NewTicker(10 * time.Second)
 	defer t.Stop()
 	var last router.State
@@ -215,6 +226,9 @@ func watchRouter(ctx context.Context, ch router.Channel, s *store.Store, r *prox
 			}
 			if last.Port != 0 && st.Port != 0 && st.Port != last.Port {
 				r.Note("port_changed", fmt.Sprintf("from %d to %d", last.Port, st.Port))
+				if p := s.Get(); p.LinkPort == 0 && len(p.Users) > 0 {
+					alerts.Tell(linksChanged("port"))
+				}
 			}
 			last = st
 			from, err := address.Settle(s, st)
@@ -226,6 +240,9 @@ func watchRouter(ctx context.Context, ch router.Channel, s *store.Store, r *prox
 			}
 			if from != "" {
 				r.Note("address_changed", fmt.Sprintf("from %s to %s", from, s.Get().AutoHost))
+				if len(s.Get().Users) > 0 {
+					alerts.Tell(linksChanged("address"))
+				}
 			}
 		}
 		select {
