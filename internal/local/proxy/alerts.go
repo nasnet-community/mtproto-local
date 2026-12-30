@@ -21,19 +21,11 @@ const (
 	coverFails = 2
 )
 
+// The panel has the text of each code, so a new one needs its text there too.
 var (
-	alertCrash = panel.Notice{
-		Key: "proxy-crashing", Severity: panel.Warning, Title: "The Telegram proxy keeps crashing",
-		Message: "The proxy stops soon after each start, so people can't connect. Open the plugin and check its log.",
-	}
-	alertLink = panel.Notice{
-		Key: "no-domestic-link", Severity: panel.Warning, Title: "The Telegram proxy is off",
-		Message: "The router has no domestic link, which people connect through. The proxy starts again when the link is back.",
-	}
-	alertCover = panel.Notice{
-		Key: "cover-site-down", Severity: panel.Warning, Title: "The Telegram proxy's cover site doesn't work",
-		Message: "The site the proxy is disguised as failed its checks. Open the plugin and choose another one if it doesn't recover.",
-	}
+	alertCrash = panel.Notice{Key: "proxy-crashing", Severity: panel.Warning, Code: "proxy-crashing"}
+	alertLink  = panel.Notice{Key: "no-domestic-link", Severity: panel.Warning, Code: "no-domestic-link"}
+	alertCover = panel.Notice{Key: "cover-site-down", Severity: panel.Warning, Code: "cover-site-down"}
 )
 
 // alert brings the owner's alerts in line with how the proxy is doing. What can't be told

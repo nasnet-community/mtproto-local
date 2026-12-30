@@ -169,10 +169,7 @@ func run(log *slog.Logger) error {
 
 // linksChanged is the news that the router's address or port in links is another one.
 func linksChanged(what string) panel.Notice {
-	return panel.Notice{
-		Severity: panel.Info, Title: "The Telegram proxy's " + what + " changed",
-		Message: "Links shared before no longer work from outside. Open the plugin and share the new ones.",
-	}
+	return panel.Notice{Severity: panel.Info, Code: what + "-changed"}
 }
 
 // ours says addr is one of this container's own addresses.

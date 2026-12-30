@@ -38,7 +38,7 @@ when:
 - the router's address or port changed, so links have to be shared again.
 
 The first three are resolved in the panel once they are over. Without either variable
-nothing is sent.
+nothing is sent. The plugin sends only a code; the panel has the text for it in every language.
 
 ## Develop
 

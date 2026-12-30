@@ -142,10 +142,10 @@ func TestTheCoverSiteIsNotBlamedForAMissingLink(t *testing.T) {
 	}
 }
 
-func TestEveryNoticeFitsThePanel(t *testing.T) {
+func TestEveryNoticeHasAKeyAndACode(t *testing.T) {
 	seen := []string{}
 	for _, n := range []panel.Notice{alertCrash, alertLink, alertCover} {
-		if n.Key == "" || slices.Contains(seen, n.Key) || len(n.Title) > 120 || len(n.Message) > 1000 || n.Severity != panel.Warning {
+		if n.Key == "" || slices.Contains(seen, n.Key) || n.Code == "" || n.Severity != panel.Warning {
 			t.Errorf("notice %+v", n)
 		}
 		seen = append(seen, n.Key)
