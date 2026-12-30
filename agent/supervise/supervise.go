@@ -84,9 +84,12 @@ func (p *Proc) Status() Status {
 }
 
 // SetEnabled(false) stops telemt and keeps it stopped (telemt refuses to start
-// with no users); true lets the watchdog start it again.
+// with no users); true lets the watchdog start it again, with the crashes of before forgotten.
 func (p *Proc) SetEnabled(on bool) {
 	p.mu.Lock()
+	if on && !p.enabled {
+		p.quick, p.st.CrashLoop = 0, false
+	}
 	p.enabled = on
 	cmd, exited := p.cmd, p.exited
 	p.mu.Unlock()

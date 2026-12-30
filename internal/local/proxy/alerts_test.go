@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nasnet-community/mtproto-local/ctrl"
 	"github.com/nasnet-community/mtproto-local/internal/local/store"
 	"github.com/nasnet-community/mtproto-local/internal/panel"
 	"github.com/nasnet-community/mtproto-local/internal/plugin/users"
@@ -149,5 +150,36 @@ func TestEveryNoticeHasAKeyAndACode(t *testing.T) {
 			t.Errorf("notice %+v", n)
 		}
 		seen = append(seen, n.Key)
+	}
+}
+
+func TestACheckThatWasCancelledSaysNothingOfTheSite(t *testing.T) {
+	g, b, _ := newAlertRig(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	g.down = true
+	for range 3 {
+		g.r.CheckCover(ctx, "www.example.com")
+		g.r.alert()
+	}
+	b.want(t, "cancelled", board{})
+}
+
+func TestACheckTheLinkChangedUnderIsNotCounted(t *testing.T) {
+	g, b, _ := newAlertRig(t)
+	g.down = true
+	check := g.r.cfg.Check
+	g.r.cfg.Check = func(ctx context.Context, domain string) ctrl.DisguiseResult {
+		res := check(ctx, domain)
+		g.r.SetBlocked("")
+		return res
+	}
+	for range 3 {
+		g.r.SetBlocked("this router has no domestic link")
+		g.r.CheckCover(context.Background(), "www.example.com")
+		g.r.alert()
+	}
+	if b[site] {
+		t.Fatal("the site was blamed for the link")
 	}
 }

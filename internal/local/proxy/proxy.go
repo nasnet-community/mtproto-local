@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -88,6 +89,7 @@ type Runner struct {
 	blocked     string // set from outside: the router can't take it
 	blockedAt   time.Time
 	blockedTold bool // SetBlocked has been called
+	blockedTurn int  // how many times blocked changed
 	applyErr    string
 	version     string
 	metrics     int
@@ -233,6 +235,7 @@ func (r *Runner) SetBlocked(why string) {
 	r.blocked, r.blockedTold = why, true
 	if !same {
 		r.blockedAt = r.cfg.Now()
+		r.blockedTurn++
 	}
 	r.mu.Unlock()
 	if !same {
@@ -509,7 +512,13 @@ func (r *Runner) coverDue(domain string) bool {
 // checked before it was chosen shows as checked.
 func (r *Runner) CheckCover(ctx context.Context, domain string) ctrl.DisguiseResult {
 	domain = strings.ToLower(strings.TrimSpace(domain))
+	r.mu.Lock()
+	linked, turn := r.blocked == "", r.blockedTurn
+	r.mu.Unlock()
 	res := r.cfg.Check(ctx, domain)
+	if !res.OK && errors.Is(ctx.Err(), context.Canceled) {
+		return res // whoever asked went away, which says nothing of the site
+	}
 	current := domain == strings.ToLower(r.cfg.Store.Get().Cover)
 	r.mu.Lock()
 	prev, was := r.checks[domain]
@@ -523,7 +532,7 @@ func (r *Runner) CheckCover(ctx context.Context, domain string) ctrl.DisguiseRes
 		delete(r.checks, oldest)
 	}
 	next := coverCheck{res: res, at: r.cfg.Now()}
-	if !res.OK && r.blocked == "" {
+	if !res.OK && linked && r.blockedTurn == turn {
 		next.fails = prev.fails + 1
 	}
 	r.checks[domain] = next
