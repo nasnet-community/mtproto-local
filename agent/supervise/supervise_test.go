@@ -77,6 +77,24 @@ func TestCrashLoopIsFlaggedAndClearsOnceStable(t *testing.T) {
 	waitFor(t, func() bool { s := p.Status(); return s.Running && !s.CrashLoop }, "recovery to clear the flag")
 }
 
+func TestEnablingAgainForgetsTheCrashLoop(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "stable")
+	bin := script(t, "[ -e "+marker+" ] && exec sleep 600; exit 1")
+	p, _ := run(t, Spec{Bin: bin, MinBackoff: 5 * time.Millisecond, MaxBackoff: 10 * time.Millisecond, StableAfter: time.Hour})
+	waitFor(t, func() bool { return p.Status().CrashLoop }, "the crash loop flag")
+	p.SetEnabled(true) // it is on already: a real loop stays flagged
+	if !p.Status().CrashLoop {
+		t.Fatal("the flag went without a stop")
+	}
+	p.SetEnabled(false)
+	os.WriteFile(marker, nil, 0o644)
+	p.SetEnabled(true)
+	waitFor(t, func() bool { return p.Status().Running }, "start after enabling")
+	if p.Status().CrashLoop {
+		t.Fatal("the new run is flagged for the crashes of the old one")
+	}
+}
+
 func TestRestartIsImmediateAndNotACrash(t *testing.T) {
 	p, _ := run(t, Spec{Bin: script(t, "exec sleep 600"), MinBackoff: time.Hour})
 	waitFor(t, func() bool { return p.Status().Running }, "start")

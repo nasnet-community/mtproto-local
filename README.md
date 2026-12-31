@@ -13,6 +13,7 @@ The image is `ghcr.io/nasnet-community/mtproto-local`, for amd64, arm64 and 32-b
 |---|---|
 | `cmd/mtproto-local` | the plugin: serves the page and its API, and runs telemt beside it in the container |
 | `internal/local` | its store, the proxy's supervision, the router's side (port, public address) and the API |
+| `internal/panel` | the notifications it sends to the panel |
 | `internal/plugin/users`, `userapi`, `ui` | users, their API and the page, shared with Remote MTProto |
 | `web` | the page's source; `npm run build:local` builds Local's |
 | `telemt`, `agent/cover`, `agent/disguise`, `agent/supervise`, `agent/logring`, `ctrl` | telemt's config, the cover site check and the process supervision |
@@ -24,6 +25,20 @@ here too and is still compiled and tested, but nothing is built or released from
 now: `cmd/mtproto-remote`, `cmd/mtproto-agent`, `mux`, `reality`, `realityserver`, `link`,
 `tgnet`, `hubnode`, `relayops`, `installer`, `release`, `layout`. Its stages in the
 `Dockerfile` are commented out and its release workflows are parked in `.github/remote/`.
+
+## Notifications
+
+The panel sets `NASNET_PANEL_URL` and `NASNET_PANEL_TOKEN` in the container when the
+plugin's manifest asks for `notifications:write`. With both, the plugin tells the panel
+when:
+
+- the proxy keeps crashing;
+- the router has had no domestic link for two minutes, so the proxy is off;
+- the cover site failed two checks in a row;
+- the router's address or port changed, so links have to be shared again.
+
+The first three are resolved in the panel once they are over. Without either variable
+nothing is sent. The plugin sends only a code; the panel has the text for it in every language.
 
 ## Develop
 
